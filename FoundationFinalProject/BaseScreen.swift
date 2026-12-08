@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 private let catalogBackground = Color(red: 250 / 255, green: 245 / 255, blue: 236 / 255)
 private let detailBackground = Color(red: 255 / 255, green: 252 / 255, blue: 247 / 255)
@@ -370,10 +371,14 @@ struct BaseScreen: View {
                     ("Nome", seller.name),
                     ("Curso", seller.course ?? "Não informado")
                 ])
-                if seller.whatsapp != nil || seller.instagram != nil {
-                    let contacts = [("WhatsApp", seller.whatsapp), ("Instagram", seller.instagram)]
-                        .compactMap { label, value in value.map { (label, $0) } }
-                    detailGroup("Contatos do Vendedor", rows: contacts)
+                let contacts = [("WhatsApp", seller.whatsapp), ("Instagram", seller.instagram)]
+                    .compactMap { label, value in value.map { (label, $0) } }
+                if contacts.isEmpty {
+                    Text("Nenhum contato informado")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                } else {
+                    detailGroup("Contatos do Vendedor", rows: contacts, copyable: true)
                 }
             }
         }
@@ -394,7 +399,7 @@ struct BaseScreen: View {
         .toolbar(.hidden, for: .navigationBar)
     }
 
-    private func detailGroup(_ title: String, rows: [(String, String)]) -> some View {
+    private func detailGroup(_ title: String, rows: [(String, String)], copyable: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
                 .font(.title2.bold())
@@ -405,18 +410,13 @@ struct BaseScreen: View {
             VStack(spacing: 0) {
                 ForEach(rows.indices, id: \.self) { index in
                     if index > 0 { Divider() }
-                    HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        Text(rows[index].0 + ":").fontWeight(.bold)
-                        Spacer(minLength: 0)
-                        Text(rows[index].1)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.trailing)
+                    let (label, value) = rows[index]
+                    if copyable {
+                        CopyContactRow(label: label, value: value)
+                    } else {
+                        CatalogDetailRow(label: label, value: value)
+                            .accessibilityElement(children: .combine)
                     }
-                    .font(.title3)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                    .frame(minHeight: 49)
-                    .accessibilityElement(children: .combine)
                 }
             }
             .background(detailBackground, in: .rect(cornerRadius: 17))
@@ -488,6 +488,61 @@ struct BaseScreen: View {
     private func finishSplash() {
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
             showSplash = false
+        }
+    }
+}
+
+private struct CatalogDetailRow: View {
+    let label: String
+    let value: String
+    var icon: String?
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(label + ":").fontWeight(.bold)
+            Spacer(minLength: 0)
+            Text(value)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.trailing)
+            if let icon {
+                Image(systemName: icon)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(catalogAccent)
+                    .accessibilityHidden(true)
+            }
+        }
+        .font(.title3)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(minHeight: 49)
+    }
+}
+
+private struct CopyContactRow: View {
+    let label: String
+    let value: String
+    @State private var copiedAt: Date?
+
+    var body: some View {
+        Button {
+            UIPasteboard.general.string = value
+            copiedAt = Date()
+            UIAccessibility.post(notification: .announcement, argument: "\(label) copiado")
+        } label: {
+            CatalogDetailRow(label: label, value: value, icon: copiedAt == nil ? "document.on.document" : "checkmark")
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Copiar \(label)")
+        .accessibilityValue(value)
+        .task(id: copiedAt) {
+            guard copiedAt != nil else { return }
+            do {
+                try await Task.sleep(for: .seconds(2))
+                copiedAt = nil
+            } catch is CancellationError {
+                // A nova cópia inicia seu próprio período de confirmação.
+            } catch {}
         }
     }
 }
