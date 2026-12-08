@@ -33,10 +33,16 @@ enum CatalogCategory: String, CaseIterable, Identifiable, Hashable, Codable {
 }
 
 struct CatalogSeller: Hashable, Codable {
+    let id: String?
     let name: String
     let course: String?
     let whatsapp: String?
     let instagram: String?
+    let imageURL: URL?
+
+    var imageAssetName: String? {
+        id.map { "seller-\(CatalogProduct.normalizedID($0))" }
+    }
 }
 
 struct CatalogProduct: Identifiable, Hashable, Codable {
@@ -47,6 +53,13 @@ struct CatalogProduct: Identifiable, Hashable, Codable {
     let description: String?
     let price: Decimal?
     let seller: CatalogSeller?
+    let imageURL: URL?
+
+    var imageAssetName: String { "product-\(Self.normalizedID(id))" }
+
+    static func normalizedID(_ id: String) -> String {
+        id.replacingOccurrences(of: "-", with: "").lowercased()
+    }
 
     func matches(_ search: String) -> Bool {
         [name, category.rawValue, description ?? ""].contains { $0.localizedStandardContains(search) }

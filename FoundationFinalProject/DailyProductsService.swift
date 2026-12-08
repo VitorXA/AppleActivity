@@ -45,44 +45,78 @@ struct NotionService {
             : databaseID
         let entries = try await query(collectionID, useDataSources: useDataSources)
 
-        let sellerIDs = Set(entries.flatMap { $0.properties?["seller_id"]?.relation?.map(\.id) ?? [] })
+        var productImages: [String: URL] = [:]
+        if useDataSources,
+           CatalogProduct.normalizedID(collectionID) == CatalogProduct.normalizedID(NotionConfig.appleActivityProducts) {
+            let imageRows = try? await query(NotionConfig.appleActivityProductImages, useDataSources: true)
+            try Task.checkCancellation()
+            productImages = imagesByPageID(imageRows ?? [], relation: "product_id")
+        }
+
+        let sellerIDs = Set(entries.flatMap { $0.properties?["seller_id"]?.relation ?? [] }
+            .map { CatalogProduct.normalizedID($0.id) })
         var sellerProfiles: [String: CatalogSeller] = [:]
         if !sellerIDs.isEmpty {
             sellerProfiles = try await fetchSellers(for: sellerIDs, useDataSources: useDataSources)
         }
 
-        return entries.compactMap { $0.product(sellers: sellerProfiles) }
+        return entries.compactMap { entry in
+            entry.product(sellers: sellerProfiles, linkedImage: productImages[CatalogProduct.normalizedID(entry.id)])
+        }
             .sorted { $0.launchedAt > $1.launchedAt }
     }
 
     private func fetchSellers(for ids: Set<String>, useDataSources: Bool) async throws -> [String: CatalogSeller] {
         // Falhas de acesso às bases relacionais não impedem a consulta dos produtos.
         let sellerRows = try? await queryDatabase(NotionConfig.appleActivitySellers, useDataSources: useDataSources)
-        let contactRows = sellerRows == nil ? nil
-            : try? await queryDatabase(NotionConfig.appleActivityContacts, useDataSources: useDataSources)
+        try Task.checkCancellation()
+        guard let sellerRows, !sellerRows.isEmpty else { return [:] }
+
+        async let contactRows = try? queryDatabase(NotionConfig.appleActivityContacts, useDataSources: useDataSources)
+        let imageRows = useDataSources
+            ? (try? await query(NotionConfig.appleActivitySellerImages, useDataSources: true)) : nil
+        let photos = imagesByPageID(imageRows ?? [], relation: "seller_id")
+        let resolvedContacts = await contactRows ?? []
         try Task.checkCancellation()
 
         var contacts: [String: [String: String]] = [:]
-        for row in contactRows ?? [] {
+        for row in resolvedContacts {
             guard let properties = row.properties,
-                  let sellerID = properties["seller_id"]?.relation?.first?.id, ids.contains(sellerID),
+                  let pageID = properties["seller_id"]?.relation?.first?.id,
                   let kind = properties["type"]?.text?.lowercased(),
                   let value = properties["contact"]?.text else { continue }
-            contacts[sellerID, default: [:]][kind] = value
+            let sellerID = CatalogProduct.normalizedID(pageID)
+            if ids.contains(sellerID) { contacts[sellerID, default: [:]][kind] = value }
         }
 
         var sellers: [String: CatalogSeller] = [:]
-        for row in sellerRows ?? [] where ids.contains(row.id) {
-            guard let properties = row.properties, let name = properties["Nome"]?.text else { continue }
-            let sellerContacts = contacts[row.id, default: [:]]
-            sellers[row.id] = CatalogSeller(
+        for row in sellerRows {
+            let id = CatalogProduct.normalizedID(row.id)
+            guard ids.contains(id), let properties = row.properties,
+                  let name = properties["Nome"]?.text else { continue }
+            let sellerContacts = contacts[id, default: [:]]
+            sellers[id] = CatalogSeller(
+                id: id,
                 name: name,
                 course: properties["course"]?.text,
                 whatsapp: sellerContacts["whatsapp"],
-                instagram: sellerContacts["instagram"]
+                instagram: sellerContacts["instagram"],
+                imageURL: properties["image"]?.imageURL ?? properties["Imagem"]?.imageURL ?? photos[id]
             )
         }
         return sellers
+    }
+
+    private func imagesByPageID(_ rows: [NotionEntry], relation: String) -> [String: URL] {
+        var photos: [String: URL] = [:]
+        for row in rows {
+            guard let properties = row.properties, let url = properties["image"]?.imageURL else { continue }
+            for link in properties[relation]?.relation ?? [] {
+                let id = CatalogProduct.normalizedID(link.id)
+                if photos[id] == nil { photos[id] = url }
+            }
+        }
+        return photos
     }
 
     private func queryDatabase(_ id: String, useDataSources: Bool) async throws -> [NotionEntry] {
@@ -189,19 +223,22 @@ private struct NotionEntry: Decodable {
         case createdTime = "created_time"
     }
 
-    func product(sellers: [String: CatalogSeller]) -> CatalogProduct? {
+    func product(sellers: [String: CatalogSeller], linkedImage: URL?) -> CatalogProduct? {
         guard let properties,
               let name = (properties["product"] ?? properties["Nome"])?.text,
               let start = (properties["Data"] ?? properties["launch_date"])?.date?.start ?? createdTime,
               let launchedAt = CatalogLaunches.parseDate(start) else { return nil }
 
-        let linkedSeller = (properties["seller_id"]?.relation?.first?.id).flatMap { sellers[$0] }
+        let sellerID = properties["seller_id"]?.relation?.first.map { CatalogProduct.normalizedID($0.id) }
+        let linkedSeller = sellerID.flatMap { sellers[$0] }
         let inlineSeller = properties["Vendedor"]?.text.map {
             CatalogSeller(
+                id: sellerID,
                 name: $0,
                 course: properties["Curso"]?.text,
                 whatsapp: properties["WhatsApp"]?.text,
-                instagram: properties["Instagram"]?.text
+                instagram: properties["Instagram"]?.text,
+                imageURL: nil
             )
         }
         return CatalogProduct(
@@ -211,7 +248,8 @@ private struct NotionEntry: Decodable {
             launchedAt: launchedAt,
             description: (properties["description"] ?? properties["Descrição"])?.text,
             price: (properties["price"] ?? properties["Valor"])?.number,
-            seller: linkedSeller ?? inlineSeller
+            seller: linkedSeller ?? inlineSeller,
+            imageURL: properties["image"]?.imageURL ?? properties["Imagem"]?.imageURL ?? linkedImage
         )
     }
 }
@@ -225,10 +263,11 @@ private struct NotionProperty: Decodable {
     let number: Decimal?
     let phoneNumber: String?
     let url: String?
+    let files: [NotionFile]?
     let relation: [Reference]?
 
     enum CodingKeys: String, CodingKey {
-        case title, select, status, date, number, url, relation
+        case title, select, status, date, number, url, files, relation
         case richText = "rich_text"
         case phoneNumber = "phone_number"
     }
@@ -236,6 +275,23 @@ private struct NotionProperty: Decodable {
     struct RichText: Decodable {
         let plainText: String
         enum CodingKeys: String, CodingKey { case plainText = "plain_text" }
+    }
+
+    struct NotionFile: Decodable {
+        let file: Location?
+        let external: Location?
+        var address: String? { (file ?? external)?.url }
+
+        struct Location: Decodable { let url: String }
+    }
+
+    var imageURL: URL? {
+        let addresses = (files ?? []).compactMap(\.address) + [url].compactMap { $0 }
+        return addresses.lazy.compactMap { address -> URL? in
+            guard let link = URL(string: address), link.scheme?.lowercased() == "https",
+                  link.host != nil else { return nil }
+            return link
+        }.first
     }
 
     struct Choice: Decodable { let name: String }

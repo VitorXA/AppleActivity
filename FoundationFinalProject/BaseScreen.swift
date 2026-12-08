@@ -1,7 +1,10 @@
 import SwiftUI
 
-private let catalogBackground = Color(red: 248 / 255, green: 249 / 255, blue: 250 / 255)
-private let detailBackground = Color(red: 232 / 255, green: 232 / 255, blue: 232 / 255)
+private let catalogBackground = Color(red: 250 / 255, green: 245 / 255, blue: 236 / 255)
+private let detailBackground = Color(red: 255 / 255, green: 252 / 255, blue: 247 / 255)
+private let catalogInk = Color(red: 43 / 255, green: 30 / 255, blue: 25 / 255)
+private let catalogAccent = Color(red: 158 / 255, green: 52 / 255, blue: 28 / 255)
+private let catalogLine = catalogInk.opacity(0.10)
 
 struct BaseScreen: View {
     private enum Section { case products, search }
@@ -32,15 +35,21 @@ struct BaseScreen: View {
         Group {
             if showSplash {
                 Button(action: finishSplash) {
-                    Image("catalog-mascote")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 245, height: 245)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .contentShape(Rectangle())
+                    VStack(spacing: 12) {
+                        Image("catalog-mascote")
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 245, height: 245)
+                            .accessibilityHidden(true)
+                        Text("Biscuit")
+                            .font(.largeTitle.weight(.heavy))
+                            .foregroundStyle(catalogInk)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Abrir catálogo")
+                .accessibilityLabel("Biscuit, abrir catálogo")
                 .task {
                     do {
                         try await Task.sleep(for: .milliseconds(1100))
@@ -56,7 +65,8 @@ struct BaseScreen: View {
         }
         .background(catalogBackground.ignoresSafeArea())
         .preferredColorScheme(.light)
-
+        .foregroundStyle(catalogInk)
+        .tint(catalogAccent)
         .task { await reloadCatalog() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
@@ -104,19 +114,14 @@ struct BaseScreen: View {
     private var categories: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Text("Bem-vindo!")
-                    .font(.title2.bold())
-                    .padding(.horizontal, 21)
-                    .padding(.bottom, 28)
-
-                recentLaunches
-                    .padding(.bottom, 30)
+                featuredProducts
+                    .padding(.bottom, 27)
 
                 Text("Categorias")
-                    .font(.title.bold())
+                    .font(.title2.weight(.heavy))
                     .accessibilityAddTraits(.isHeader)
                     .padding(.horizontal, 21)
-                    .padding(.bottom, 20)
+                    .padding(.bottom, 14)
 
                 LazyVGrid(columns: columns, spacing: 14) {
                     ForEach(CatalogCategory.allCases) { category in
@@ -136,29 +141,35 @@ struct BaseScreen: View {
         .toolbar(.hidden, for: .navigationBar)
     }
 
-    @ViewBuilder
-    private var recentLaunches: some View {
-        let launches = CatalogLaunches(catalog: catalog, now: Date())
-        if !launches.products.isEmpty {
-            VStack(alignment: .leading, spacing: 11) {
-                Text(launches.isToday ? "Lançamentos de hoje" : "Últimos lançamentos")
-                    .font(.title2.bold())
-                    .accessibilityAddTraits(.isHeader)
-                    .padding(.horizontal, 21)
+    private var featuredProducts: some View {
+        let products = CatalogLaunches(catalog: catalog, now: Date()).products
 
+        return VStack(alignment: .leading, spacing: 13) {
+            Text("Destaques")
+                .font(.largeTitle.weight(.heavy))
+                .tracking(-0.8)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, 21)
+
+            if products.isEmpty {
+                catalogStatus(emptyTitle: "Nenhum destaque disponível")
+                    .padding(.horizontal, 21)
+            } else {
                 ScrollView(.horizontal) {
                     LazyHStack(spacing: 12) {
-                        ForEach(launches.products) { product in
-                            productLink(product).frame(width: 176)
+                        ForEach(products) { product in
+                            productLink(product, photoHeight: 164)
+                                .containerRelativeFrame(.horizontal) { width, _ in
+                                    min(width * 0.70, 320)
+                                }
                         }
                     }
-                    .padding(.horizontal, 21)
+                    .scrollTargetLayout()
                 }
+                .contentMargins(.horizontal, 21, for: .scrollContent)
                 .scrollIndicators(.hidden)
+                .scrollTargetBehavior(.viewAligned)
             }
-        } else {
-            catalogStatus(emptyTitle: "Nenhum lançamento disponível")
-                .padding(.horizontal, 21)
         }
     }
 
@@ -246,7 +257,8 @@ struct BaseScreen: View {
                 }
                 .padding(.horizontal, 13)
                 .frame(height: 48)
-                .background(.white, in: Capsule())
+                .background(detailBackground, in: Capsule())
+                .overlay { Capsule().strokeBorder(catalogLine) }
 
                 Button {
                     searchFocused = false
@@ -256,7 +268,8 @@ struct BaseScreen: View {
                     Image(systemName: "xmark")
                         .font(.system(size: 17, weight: .semibold))
                         .frame(width: 44, height: 44)
-                        .background(.white, in: Circle())
+                        .background(detailBackground, in: Circle())
+                        .overlay { Circle().strokeBorder(catalogLine) }
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Fechar pesquisa")
@@ -283,23 +296,38 @@ struct BaseScreen: View {
         .toolbar(.hidden, for: .navigationBar)
     }
 
-    private func productLink(_ product: CatalogProduct) -> some View {
+    private func productLink(_ product: CatalogProduct, photoHeight: CGFloat = 128) -> some View {
         NavigationLink(value: Route.product(product)) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(product.name)
-                    .font(.body.weight(.semibold))
-                Text(product.category.rawValue)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                if let price = product.price {
-                    Text(price.formatted(.currency(code: "BRL").locale(Locale(identifier: "pt_BR"))))
-                        .font(.subheadline.weight(.medium))
+            VStack(alignment: .leading, spacing: 0) {
+                CatalogPhoto(url: product.imageURL, assetName: product.imageAssetName, height: photoHeight)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(product.category.rawValue)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Text(product.name)
+                        .font(.headline.weight(.bold))
+                        .lineLimit(2, reservesSpace: photoHeight == 128)
+                    HStack(alignment: .firstTextBaseline, spacing: 7) {
+                        if let price = product.price {
+                            Text(price.formatted(.currency(code: "BRL").locale(Locale(identifier: "pt_BR"))))
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(catalogAccent)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "arrow.up.right")
+                            .font(.caption2.weight(.bold))
+                            .accessibilityHidden(true)
+                    }
                 }
+                .padding(12)
             }
-            .frame(maxWidth: .infinity, minHeight: 82, alignment: .topLeading)
-            .padding(14)
-            .background(detailBackground, in: .rect(cornerRadius: 19))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(detailBackground)
+            .clipShape(.rect(cornerRadius: 20))
+            .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(catalogLine) }
             .multilineTextAlignment(.leading)
+            .accessibilityElement(children: .combine)
         }
         .buttonStyle(.plain)
         .simultaneousGesture(TapGesture().onEnded { searchFocused = false })
@@ -312,6 +340,8 @@ struct BaseScreen: View {
             overview(category)
         case let .product(product):
             detail(title: product.name) {
+                CatalogPhoto(url: product.imageURL, assetName: product.imageAssetName, height: 240)
+                    .clipShape(.rect(cornerRadius: 22))
                 detailGroup("Detalhes do Produto", rows: [
                     ("Produto", product.name),
                     ("Descrição", product.description ?? "Não informada"),
@@ -323,13 +353,19 @@ struct BaseScreen: View {
                             .font(.title3.weight(.semibold))
                             .multilineTextAlignment(.center)
                             .frame(maxWidth: .infinity, minHeight: 60)
-                            .background(detailBackground, in: Capsule())
+                            .foregroundStyle(.white)
+                            .background(catalogAccent, in: Capsule())
                     }
                     .buttonStyle(.plain)
                 }
             }
         case let .seller(seller):
             detail(title: seller.name) {
+                CatalogPhoto(url: seller.imageURL, assetName: seller.imageAssetName,
+                             height: 132, placeholder: "person.crop.circle")
+                    .frame(width: 132)
+                    .clipShape(Circle())
+                    .frame(maxWidth: .infinity)
                 detailGroup("Detalhes do Vendedor", rows: [
                     ("Nome", seller.name),
                     ("Curso", seller.course ?? "Não informado")
@@ -384,18 +420,18 @@ struct BaseScreen: View {
                 }
             }
             .background(detailBackground, in: .rect(cornerRadius: 17))
+            .overlay { RoundedRectangle(cornerRadius: 17).strokeBorder(catalogLine) }
         }
     }
 
     private var tabBar: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 4) {
             tab(.products, title: "Produtos")
             tab(.search, title: "Pesquisar")
         }
-        .padding(4)
-        .background(.regularMaterial, in: Capsule())
-        .overlay { Capsule().strokeBorder(.white.opacity(0.85), lineWidth: 1) }
-        .shadow(color: .black.opacity(0.06), radius: 9, y: 2)
+        .padding(5)
+        .background(catalogInk, in: Capsule())
+        .shadow(color: catalogInk.opacity(0.22), radius: 12, y: 4)
         .padding(.top, 6)
         .padding(.bottom, 5)
         .frame(maxWidth: .infinity)
@@ -425,8 +461,8 @@ struct BaseScreen: View {
                 Text(title).font(.caption2.weight(.semibold))
             }
             .frame(width: 88, height: 48)
-            .background(selected ? Color.black.opacity(0.07) : .clear, in: Capsule())
-            .foregroundStyle(selected && target == .search ? Color.blue : Color.primary)
+            .background(selected ? detailBackground : .clear, in: Capsule())
+            .foregroundStyle(selected ? catalogInk : Color.white)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -442,7 +478,8 @@ struct BaseScreen: View {
             Image(systemName: "chevron.left")
                 .font(.system(size: 18, weight: .semibold))
                 .frame(width: 44, height: 44)
-                .background(.regularMaterial, in: Circle())
+                .background(detailBackground, in: Circle())
+                .overlay { Circle().strokeBorder(catalogLine) }
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Voltar")
@@ -455,27 +492,79 @@ struct BaseScreen: View {
     }
 }
 
+private struct CatalogPhoto: View {
+    let url: URL?
+    let assetName: String?
+    let height: CGFloat
+    var placeholder = "photo"
+
+    var body: some View {
+        Rectangle()
+            .fill(catalogInk.opacity(0.06))
+            .frame(height: height)
+            .overlay {
+                if let url {
+                    AsyncImage(url: url) { phase in
+                        if let picture = phase.image {
+                            picture.resizable().scaledToFill()
+                        } else {
+                            localPhoto
+                        }
+                    }
+                } else {
+                    localPhoto
+                }
+            }
+            .clipped()
+            .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private var localPhoto: some View {
+        if let assetName, let picture = UIImage(named: assetName) {
+            Image(uiImage: picture).resizable().scaledToFill()
+        } else {
+            Image(systemName: placeholder)
+                .font(.title2)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
 private struct CategoryCard: View {
     let category: CatalogCategory
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Rectangle()
-                .fill(detailBackground)
-                .overlay {
-                    Image(category.image)
-                        .resizable()
-                        .scaledToFill()
+        Rectangle()
+            .fill(catalogInk)
+            .frame(height: 105)
+            .overlay {
+                Image(category.image)
+                    .resizable()
+                    .scaledToFill()
+                    .accessibilityHidden(true)
+            }
+            .overlay {
+                LinearGradient(
+                    colors: [.clear, .black.opacity(0.86)],
+                    startPoint: .center,
+                    endPoint: .bottom
+                )
+            }
+            .overlay(alignment: .bottomLeading) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(category.rawValue)
+                        .font(.subheadline.weight(.bold))
+                    Spacer(minLength: 0)
+                    Image(systemName: "arrow.up.right")
+                        .font(.caption2.weight(.bold))
+                        .accessibilityHidden(true)
                 }
-                .frame(height: 89)
-                .clipShape(.rect(cornerRadius: 19))
-                .accessibilityHidden(true)
-            Text(category.rawValue)
-                .font(.body.weight(.semibold))
-                .padding(.horizontal, 15)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
+                .foregroundStyle(.white)
+                .padding(11)
+            }
+            .clipShape(.rect(cornerRadius: 17))
+            .contentShape(.rect(cornerRadius: 17))
     }
 }
 
